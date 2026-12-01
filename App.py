@@ -357,8 +357,8 @@ try:
 
     magnitude[magnitude == 0] = 1.0
 
-    U_norm = U / magnitude
-    V_norm = V / magnitude
+    U_norm = U 
+    V_norm = V 
 
     # Create compact figure
 
