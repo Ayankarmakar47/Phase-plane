@@ -1,39 +1,101 @@
-    ax.quiver(X, Y, Un, Vn, color="navy", pivot="mid",
-              angles="xy", scale_units="xy", scale=2.0, width=0.003)
-    ax.set_xlim(xmin, xmax)
-    ax.set_ylim(ymin, ymax)
-    ax.set_xlabel("x")
-    ax.set_ylabel("y")
-    ax.grid(True, linestyle="--", alpha=0.35)
-    ax.set_title("2D Phase Portrait")
+st.sidebar.markdown("---")
+st.sidebar.header("Trajectory")
+show_traj = st.sidebar.checkbox("Enable trajectory", value=True)
+x0 = st.sidebar.number_input("Starting x", value=1.0, step=0.1)
+y0 = st.sidebar.number_input("Starting y", value=1.0, step=0.1)
+tmax = st.sidebar.slider("Integration time", 1, 30, 10)
 
-    if show_traj:
-        ax.plot(x0, y0, "k*", markersize=11, label="Starting point")
-        for direction, linestyle in [(1, "-"), (-1, "--")]:
-            try:
-                sol = solve_ivp(
-                    ode, (0, direction * tmax), [x0, y0],
-                    method="RK45", max_step=max(tmax / 250, 0.02),
-                    rtol=1e-6, atol=1e-8
-                )
-                if sol.y.shape[1] > 1:
-                    ax.plot(sol.y[0], sol.y[1], color="red",
-                            linestyle=linestyle, linewidth=1.8)
-            except Exception as exc:
-                st.warning(f"Trajectory could not be integrated: {exc}")
-        ax.legend()
-
-    st.pyplot(fig, use_container_width=True)
-    png = io.BytesIO()
-    fig.savefig(png, format="png", dpi=250, bbox_inches="tight")
-    png.seek(0)
-    st.download_button("Download phase portrait PNG", png,
-                       "phase_portrait.png", "image/png")
-    plt.close(fig)
-
-except Exception as exc:
-    st.error(f"Plot error: {exc}")
+if xmin >= xmax or ymin >= ymax:
+    st.error("Minimum values must be smaller than maximum values.")
     st.stop()
+
+x, y = sp.symbols("x y")
+transforms = standard_transformations + (implicit_multiplication_application,)
+
+try:
+    f_expr = parse_expr(f_text, local_dict={"x": x, "y": y}, transformations=transforms)
+    g_expr = parse_expr(g_text, local_dict={"x": x, "y": y}, transformations=transforms)
+    extra = (f_expr.free_symbols | g_expr.free_symbols) - {x, y}
+    if extra:
+        raise ValueError("Unknown variable(s): " + ", ".join(map(str, extra)))
+    f_num = sp.lambdify((x, y), f_expr, modules="numpy")
+    g_num = sp.lambdify((x, y), g_expr, modules="numpy")
+    jac_expr = sp.Matrix([f_expr, g_expr]).jacobian([x, y])
+    jac_num = sp.lambdify((x, y), jac_expr, modules="numpy")
+except Exception as exc:
+    st.error(f"Equation input error: {exc}")
+    st.stop()
+
+
+def scalar(fun, xx, yy):
+    value = np.asarray(fun(xx, yy))
+    value = float(np.real(value))
+    if not np.isfinite(value):
+        raise ValueError("Non-finite value")
+    return value
+
+
+def ode(t, z):
+    return [scalar(f_num, z[0], z[1]), scalar(g_num, z[0], z[1])]
+
+
+def linear_flag(expr):
+    try:
+        return sp.Poly(expr, x, y).total_degree() <= 1
+    except Exception:
+        return False
+
+
+# ------------------------------------------------------------
+# 1. Plot first: this section does not depend on equilibrium search.
+# ------------------------------------------------------------
+st.subheader("Phase Portrait")
+xx = np.linspace(xmin, xmax, density)
+yy = np.linspace(ymin, ymax, density)
+X, Y = np.meshgrid(xx, yy)
+U = np.broadcast_to(np.asarray(f_num(X, Y), dtype=float), X.shape)
+V = np.broadcast_to(np.asarray(g_num(X, Y), dtype=float), Y.shape)
+
+speed = np.hypot(U, V)
+speed[speed == 0] = 1.0
+Un, Vn = U / speed, V / speed
+
+fig, ax = plt.subplots(figsize=(5.5, 4))
+ax.quiver(X, Y, Un, Vn, color="navy", pivot="mid",
+          angles="xy", scale_units="xy", scale=2.0, width=0.003)
+ax.set_xlim(xmin, xmax)
+ax.set_ylim(ymin, ymax)
+ax.set_xlabel("x")
+ax.set_ylabel("y")
+ax.grid(True, linestyle="--", alpha=0.35)
+ax.set_title("2D Phase Portrait")
+
+if show_traj:
+    ax.plot(x0, y0, "k*", markersize=11, label="Starting point")
+    for direction, linestyle in [(1, "-"), (-1, "--")]:
+        try:
+            sol = solve_ivp(
+                ode, (0, direction * tmax), [x0, y0],
+                method="RK45", max_step=max(tmax / 250, 0.02),
+                rtol=1e-6, atol=1e-8
+            )
+            if sol.y.shape[1] > 1:
+                ax.plot(sol.y[0], sol.y[1], color="red",
+                        linestyle=linestyle, linewidth=1.8)
+        except Exception as exc:
+            st.warning(f"Trajectory could not be integrated: {exc}")
+    ax.legend()
+
+st.pyplot(fig, use_container_width=False)
+png = io.BytesIO()
+fig.savefig(png, format="png", dpi=250, bbox_inches="tight")
+png.seek(0)
+st.download_button("Download phase portrait PNG", png,
+                   "phase_portrait.png", "image/png")
+plt.close(fig)
+
+
+
 
 # ------------------------------------------------------------
 # 2. Equilibrium search is optional and starts only on button.
