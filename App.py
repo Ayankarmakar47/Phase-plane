@@ -1,35 +1,3 @@
-import io
-import warnings
-
-import matplotlib.pyplot as plt
-import numpy as np
-import sympy as sp
-import streamlit as st
-from scipy.integrate import solve_ivp
-from scipy.optimize import root
-from sympy.parsing.sympy_parser import (
-    parse_expr,
-    standard_transformations,
-    implicit_multiplication_application,
-)
-
-st.set_page_config(page_title="Phase Portrait Generator", layout="wide")
-st.title("2D Phase Portrait & Equilibrium Analysis")
-st.info("The vector field is plotted first. Equilibrium analysis runs only when requested.")
-
-# Sidebar
-st.sidebar.header("System of Equations")
-f_text = st.sidebar.text_input("Enter dx/dt", value="y")
-g_text = st.sidebar.text_input("Enter dy/dt", value="x - x**3")
-
-st.sidebar.markdown("---")
-st.sidebar.header("Plot Window")
-xmin = st.sidebar.number_input("x min", value=-10.0, step=1.0)
-xmax = st.sidebar.number_input("x max", value=10.0, step=1.0)
-ymin = st.sidebar.number_input("y min", value=-10.0, step=1.0)
-ymax = st.sidebar.number_input("y max", value=10.0, step=1.0)
-density = st.sidebar.slider("Vector field density", 10, 35, 22)
-
 st.sidebar.markdown("---")
 st.sidebar.header("Trajectory")
 show_traj = st.sidebar.checkbox("Enable trajectory", value=True)
@@ -90,6 +58,8 @@ def linear_flag(expr):
         return sp.Poly(expr, x, y).total_degree() <= 1
     except Exception:
         return False
+
+    starts_x = np.linspace(xmin, xmax, 5)
     starts_y = np.linspace(ymin, ymax, 5)
 
     progress = st.progress(0)
