@@ -1,50 +1,130 @@
+import io
+import warnings
+
+import matplotlib.pyplot as plt
+import numpy as np
+import streamlit as st
+import sympy as sp
+from scipy.integrate import solve_ivp
+from scipy.optimize import root
+from sympy.parsing.sympy_parser import (
+    parse_expr,
+    standard_transformations,
+    implicit_multiplication_application,
+)
+
+# ------------------------- Page setup -------------------------
+st.set_page_config(page_title="2D Phase Portrait", layout="wide")
+st.title("2D Phase Portrait & Equilibrium Analysis")
+st.caption("Enter a two-dimensional autonomous system.")
+
+# ------------------------- Sidebar inputs --------------------
+st.sidebar.header("System of Equations")
+
+f_text = st.sidebar.text_input(
+    "dx/dt = f(x,y)", value="y"
+)
+g_text = st.sidebar.text_input(
+    "dy/dt = g(x,y)", value="x - x**3"
+)
+
+st.sidebar.markdown("---")
+st.sidebar.header("Plot Window")
+
+xmin = st.sidebar.number_input("x minimum", value=-10.0)
+xmax = st.sidebar.number_input("x maximum", value=10.0)
+ymin = st.sidebar.number_input("y minimum", value=-10.0)
+ymax = st.sidebar.number_input("y maximum", value=10.0)
+
+density = st.sidebar.slider(
+    "Vector field density", 10, 35, 22
+)
 
 st.sidebar.markdown("---")
 st.sidebar.header("Trajectory")
-show_traj = st.sidebar.checkbox("Show trajectory", value=True)
-x0 = st.sidebar.number_input("Initial x", value=1.0, step=0.1)
-y0 = st.sidebar.number_input("Initial y", value=1.0, step=0.1)
-tmax = st.sidebar.slider("Integration time", min_value=1, max_value=30, value=10)
+
+show_traj = st.sidebar.checkbox(
+    "Show trajectory", value=True
+)
+
+x0 = st.sidebar.number_input("Initial x", value=1.0)
+y0 = st.sidebar.number_input("Initial y", value=1.0)
+
+tmax = st.sidebar.slider(
+    "Integration time", 1, 30, 10
+)
 
 if xmin >= xmax or ymin >= ymax:
-    st.error("Each minimum must be smaller than its corresponding maximum.")
+    st.error("Minimum values must be smaller than maximum values.")
     st.stop()
 
-# ------------------------- Parse expressions ------------------
+# ------------------------- Parse equations --------------------
 x, y = sp.symbols("x y")
-transforms = standard_transformations + (implicit_multiplication_application,)
+
+transformations = (
+    standard_transformations
+    + (implicit_multiplication_application,)
+)
 
 try:
-    f_expr = parse_expr(f_text, local_dict={"x": x, "y": y}, transformations=transforms)
-    g_expr = parse_expr(g_text, local_dict={"x": x, "y": y}, transformations=transforms)
+    f_expr = parse_expr(
+        f_text,
+        local_dict={"x": x, "y": y},
+        transformations=transformations,
+    )
 
-    unknown_symbols = (f_expr.free_symbols | g_expr.free_symbols) - {x, y}
-    if unknown_symbols:
-        raise ValueError("Unknown symbols: " + ", ".join(map(str, unknown_symbols)))
+    g_expr = parse_expr(
+        g_text,
+        local_dict={"x": x, "y": y},
+        transformations=transformations,
+    )
 
-    f_np = sp.lambdify((x, y), f_expr, modules="numpy")
-    g_np = sp.lambdify((x, y), g_expr, modules="numpy")
-    jac_expr = sp.Matrix([f_expr, g_expr]).jacobian([x, y])
-    jac_np = sp.lambdify((x, y), jac_expr, modules="numpy")
-except Exception as err:
-    st.error(f"Could not parse the equations: {err}")
+    unknown = (
+        f_expr.free_symbols | g_expr.free_symbols
+    ) - {x, y}
+
+    if unknown:
+        raise ValueError(
+            "Unknown variables: " + str(unknown)
+        )
+
+    f_np = sp.lambdify((x, y), f_expr, "numpy")
+    g_np = sp.lambdify((x, y), g_expr, "numpy")
+
+    jac_expr = sp.Matrix(
+        [f_expr, g_expr]
+    ).jacobian([x, y])
+
+    jac_np = sp.lambdify(
+        (x, y), jac_expr, "numpy"
+    )
+
+except Exception as error:
+    st.error(f"Equation error: {error}")
     st.stop()
 
 
-def eval_scalar(fun, xx, yy):
-    val = np.asarray(fun(xx, yy))
-    val = float(np.real(val))
-    if not np.isfinite(val):
-        raise ValueError("The vector field returned a non-finite value.")
-    return val
+# ------------------------- ODE system -------------------------
+def scalar(fun, xx, yy):
+    value = np.asarray(fun(xx, yy))
+    value = float(np.real(value))
+
+    if not np.isfinite(value):
+        raise ValueError("Non-finite value encountered.")
+
+    return value
 
 
-def ode_rhs(t, state):
-    return [eval_scalar(f_np, state[0], state[1]),
-            eval_scalar(g_np, state[0], state[1])]
+def ode_system(t, state):
+    xx, yy = state
+
+    return [
+        scalar(f_np, xx, yy),
+        scalar(g_np, xx, yy),
+    ]
 
 
-def is_affine_linear(expr):
+def is_linear(expr):
     try:
         return sp.Poly(expr, x, y).total_degree() <= 1
     except Exception:
@@ -53,118 +133,295 @@ def is_affine_linear(expr):
 
 # ------------------------- Phase portrait ---------------------
 st.subheader("Phase Portrait")
+
 xx = np.linspace(xmin, xmax, density)
 yy = np.linspace(ymin, ymax, density)
+
 X, Y = np.meshgrid(xx, yy)
+
+try:
+    U = np.asarray(f_np(X, Y), dtype=float)
+    V = np.asarray(g_np(X, Y), dtype=float)
+
+    U = np.broadcast_to(U, X.shape)
+    V = np.broadcast_to(V, Y.shape)
+
+    if not np.all(np.isfinite(U)):
+        raise ValueError("Invalid values in dx/dt.")
+
+    if not np.all(np.isfinite(V)):
+        raise ValueError("Invalid values in dy/dt.")
+
+    magnitude = np.hypot(U, V)
+    magnitude[magnitude == 0] = 1.0
+
+    U_norm = U / magnitude
+    V_norm = V / magnitude
+
+    # Compact figure
+    fig, ax = plt.subplots(figsize=(5.5, 4))
+
+    ax.quiver(
+        X,
+        Y,
+        U_norm,
+        V_norm,
+        color="navy",
+        pivot="mid",
+        angles="xy",
+        scale_units="xy",
+        scale=2.0,
+        width=0.003,
+    )
+
+    ax.set_xlim(xmin, xmax)
+    ax.set_ylim(ymin, ymax)
+
+    ax.set_xlabel("x")
+    ax.set_ylabel("y")
+    ax.set_title("2D Phase Portrait")
+
+    ax.grid(True, linestyle="--", alpha=0.35)
+
+    # ---------------- Trajectory ----------------
+    if show_traj:
+
+        ax.plot(
+            x0,
+            y0,
+            "k*",
+            markersize=10,
+            label="Initial point",
+        )
+
+        for direction, linestyle in [
+            (1, "-"),
+            (-1, "--"),
+        ]:
+
+            try:
+                solution = solve_ivp(
+                    ode_system,
                     (0, direction * tmax),
                     [x0, y0],
                     method="RK45",
-                    max_step=max(tmax / 250.0, 0.02),
+                    max_step=max(tmax / 250, 0.02),
                     rtol=1e-6,
                     atol=1e-8,
                 )
-                if sol.y.shape[1] > 1:
-                    ax.plot(sol.y[0], sol.y[1], color="crimson",
-                            linestyle=style, linewidth=1.6)
-                if not sol.success:
-                    st.warning(f"Trajectory solver: {sol.message}")
-            except Exception as err:
-                st.warning(f"Could not draw a trajectory: {err}")
-        ax.legend(loc="best")
 
+                if solution.y.shape[1] > 1:
+                    ax.plot(
+                        solution.y[0],
+                        solution.y[1],
+                        color="red",
+                        linestyle=linestyle,
+                        linewidth=1.5,
+                    )
+
+            except Exception as error:
+                st.warning(
+                    f"Trajectory error: {error}"
+                )
+
+        ax.legend()
+
+    # Display plot
     st.pyplot(fig)
-    image_bytes = io.BytesIO()
-    fig.savefig(image_bytes, format="png", dpi=250, bbox_inches="tight")
-    image_bytes.seek(0)
+
+    # Download plot
+    buffer = io.BytesIO()
+
+    fig.savefig(
+        buffer,
+        format="png",
+        dpi=250,
+        bbox_inches="tight",
+    )
+
+    buffer.seek(0)
+
     st.download_button(
-        "Download phase portrait PNG",
-        data=image_bytes,
+        label="Download Phase Portrait PNG",
+        data=buffer,
         file_name="phase_portrait.png",
         mime="image/png",
     )
+
     plt.close(fig)
 
-except Exception as err:
-    st.error(f"Could not draw the phase portrait: {err}")
+except Exception as error:
+    st.error(f"Plot error: {error}")
     st.stop()
+
 
 # ------------------------- System analysis --------------------
 st.divider()
 st.subheader("System Analysis")
-st.write(f"**f(x,y) affine-linear:** {is_affine_linear(f_expr)}")
-st.write(f"**g(x,y) affine-linear:** {is_affine_linear(g_expr)}")
-st.latex(r"f(x^*,y^*)=0,\qquad g(x^*,y^*)=0")
 
+st.write(
+    f"**dx/dt is affine-linear:** {is_linear(f_expr)}"
+)
+
+st.write(
+    f"**dy/dt is affine-linear:** {is_linear(g_expr)}"
+)
+
+st.latex(
+    r"f(x^*,y^*)=0,\qquad g(x^*,y^*)=0"
+)
+
+# Equilibrium analysis button
 if st.button("Analyze Equilibria", type="primary"):
-    def equilibrium_residual(z):
-        return [eval_scalar(f_np, z[0], z[1]),
-                eval_scalar(g_np, z[0], z[1])]
+
+    def equilibrium_function(state):
+        xx, yy = state
+
+        return [
+            scalar(f_np, xx, yy),
+            scalar(g_np, xx, yy),
+        ]
 
     equilibria = []
-    starts_x = np.linspace(xmin, xmax, 5)
-    starts_y = np.linspace(ymin, ymax, 5)
+
+    start_x = np.linspace(xmin, xmax, 5)
+    start_y = np.linspace(ymin, ymax, 5)
+
     progress = st.progress(0)
-    total = len(starts_x) * len(starts_y)
+
+    total = len(start_x) * len(start_y)
     completed = 0
 
-    for sx in starts_x:
-        for sy in starts_y:
+    # Numerical multistart root search
+    for sx in start_x:
+        for sy in start_y:
+
             completed += 1
             progress.progress(completed / total)
+
             try:
                 with warnings.catch_warnings():
                     warnings.simplefilter("ignore")
-                    sol_root = root(
-                        equilibrium_residual, [sx, sy],
+
+                    result = root(
+                        equilibrium_function,
+                        [sx, sy],
                         options={"maxfev": 100},
                     )
-                ex, ey = map(float, sol_root.x)
-                if not np.isfinite(ex) or not np.isfinite(ey):
+
+                ex, ey = result.x
+
+                if not np.isfinite(ex + ey):
                     continue
-                if not (xmin <= ex <= xmax and ymin <= ey <= ymax):
+
+                if not (
+                    xmin <= ex <= xmax
+                    and ymin <= ey <= ymax
+                ):
                     continue
-                if np.linalg.norm(equilibrium_residual([ex, ey])) > 1e-6:
+
+                residual = np.linalg.norm(
+                    equilibrium_function([ex, ey])
+                )
+
+                if residual > 1e-6:
                     continue
-                if not any(np.linalg.norm(np.array([ex, ey]) - np.array(q)) < 1e-4
-                           for q in equilibria):
-                    equilibria.append((ex, ey))
+
+                duplicate = any(
+                    np.linalg.norm(
+                        np.array([ex, ey]) - np.array(point)
+                    ) < 1e-4
+                    for point in equilibria
+                )
+
+                if not duplicate:
+                    equilibria.append(
+                        (float(ex), float(ey))
+                    )
+
             except Exception:
                 continue
 
     progress.empty()
+
     equilibria.sort()
-    st.write(f"**Equilibria detected in the selected window:** {len(equilibria)}")
+
+    st.write(
+        f"**Equilibria found:** {len(equilibria)}"
+    )
 
     if not equilibria:
-        st.warning("No equilibrium was detected. Try a wider plot window or different initial guesses.")
+        st.warning(
+            "No equilibrium found. Try a wider plot window."
+        )
 
-    for idx, (ex, ey) in enumerate(equilibria, start=1):
+    # ---------------- Classification ----------------
+    for index, (ex, ey) in enumerate(
+        equilibria, start=1
+    ):
+
         try:
-            J = np.asarray(jac_np(ex, ey), dtype=float).reshape(2, 2)
-            eigvals = np.linalg.eigvals(J)
-            real_parts = eigvals.real
-            tol = 1e-7
+            J = np.asarray(
+                jac_np(ex, ey),
+                dtype=float,
+            ).reshape(2, 2)
+
+            eigenvalues = np.linalg.eigvals(J)
+            real_parts = eigenvalues.real
+
+            tolerance = 1e-7
 
             if real_parts[0] * real_parts[1] < 0:
-                label = "Saddle (unstable)"
-            elif np.any(np.abs(real_parts) < tol):
-                label = "Non-hyperbolic (linearization inconclusive)"
+                nature = "Saddle (unstable)"
+
+            elif np.any(
+                np.abs(real_parts) < tolerance
+            ):
+                nature = (
+                    "Non-hyperbolic "
+                    "(linearization inconclusive)"
+                )
+
             elif np.all(real_parts < 0):
-                label = "Stable sink"
+                nature = "Stable sink"
+
             elif np.all(real_parts > 0):
-                label = "Unstable source"
+                nature = "Unstable source"
+
             else:
-                label = "Non-hyperbolic"
+                nature = "Non-hyperbolic"
 
-            with st.expander(f"Equilibrium {idx}: ({ex:.6g}, {ey:.6g})", expanded=True):
-                st.write(f"x* = {ex:.8g}, y* = {ey:.8g}")
-                st.write("Jacobian:")
-                st.latex(sp.latex(sp.Matrix(J)))
-                st.write("Eigenvalues: " + ", ".join(
-                    f"{v.real:.6g}{v.imag:+.6g}i" if abs(v.imag) > 1e-8
-                    else f"{v.real:.6g}" for v in eigvals
-                ))
-                st.write(f"Classification: **{label}**")
-        except Exception as err:
-            st.warning(f"Could not classify equilibrium {idx}: {err}")
+            with st.expander(
+                f"Equilibrium {index}: "
+                f"({ex:.6g}, {ey:.6g})",
+                expanded=True,
+            ):
 
+                st.write(
+                    f"x* = {ex:.8g}, y* = {ey:.8g}"
+                )
+
+                st.write("Jacobian matrix:")
+                st.latex(
+                    sp.latex(sp.Matrix(J))
+                )
+
+                st.write(
+                    "Eigenvalues:",
+                    ", ".join(
+                        f"{value.real:.6g}"
+                        f"{value.imag:+.6g}i"
+                        if abs(value.imag) > 1e-8
+                        else f"{value.real:.6g}"
+                        for value in eigenvalues
+                    ),
+                )
+
+                st.write(
+                    f"Classification: **{nature}**"
+                )
+
+        except Exception as error:
+            st.warning(
+                f"Could not classify equilibrium: {error}"
+            )
