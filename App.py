@@ -159,7 +159,7 @@ try:
     V_norm = V / magnitude
 
     # Compact figure
-    fig, ax = plt.subplots(figsize=(5.5, 4))
+    fig, ax = plt.subplots(figsize=(5, 3.5))
 
     ax.quiver(
         X,
