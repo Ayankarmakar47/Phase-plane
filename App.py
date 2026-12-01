@@ -363,7 +363,7 @@ try:
     # Create compact figure
 
     fig, ax = plt.subplots(
-        figsize=(7.5, 6.0),
+        figsize=(5, 4),
         dpi=120,
     )
 
