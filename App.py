@@ -206,8 +206,8 @@ try:
 
     magnitude[magnitude == 0] = 1.0
 
-    U_norm = U 
-    V_norm = V 
+    U_norm = U / magnitude
+    V_norm = V / magnitude
 
     # Create figure
     fig, ax = plt.subplots(
