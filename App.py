@@ -93,4 +93,4 @@ try:
     speed[speed == 0] = 1.0
     Un, Vn = U / speed, V / speed
 
-    fig, ax = plt.subplots(figsize=(5.5, 4))
+    fig, ax = plt.subplots(figsize=(9, 7))
